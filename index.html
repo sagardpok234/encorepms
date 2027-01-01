@@ -1,0 +1,701 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Encore A Boutique Resort</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#eef3f1;color:#17352e}
+button{cursor:pointer;border:0;border-radius:10px;padding:10px 14px;background:#0d4f42;color:#fff;font-weight:700}
+button.gold{background:#c9971c}button.light{background:#e7efec;color:#17352e}button.red{background:#b3261e}
+input,select,textarea{width:100%;padding:10px;border:1px solid #b9c9c3;border-radius:9px;margin:4px 0 10px;font-size:15px;background:#fff}
+label{font-size:13px;font-weight:700}.card{background:#fff;border-radius:16px;padding:16px;margin:12px;box-shadow:0 2px 10px #0002}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.tile{background:#fff;border-radius:18px;padding:22px 10px;text-align:center;font-size:17px;font-weight:800;color:#17352e;box-shadow:0 4px 16px #0003;min-height:118px}
+.tile span{display:block;font-size:34px;margin-bottom:8px}.tile small{color:#c9971c}
+.dash{min-height:100vh;background:linear-gradient(#0005,#0005),url('https://images.unsplash.com/photo-1566073771259-6a8506099945?w=1600') center/cover;padding:28px 18px 70px}
+.dash h1{color:#fff;text-align:center;text-shadow:0 2px 8px #000;font-size:34px}
+header{background:#0d4f42;color:#fff;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+header b{font-size:19px;margin-right:auto}table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}
+th,td{border:1px solid #cfdcd6;padding:7px;text-align:left;white-space:nowrap}th{background:#dcebe5}
+.scroll{overflow:auto}.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:150px}
+.badge{background:#c9971c;color:#fff;border-radius:20px;padding:2px 9px;font-size:12px}
+.modal{position:fixed;inset:0;background:#0008;overflow:auto;z-index:20;padding:14px}
+.modal .box{background:#fff;max-width:900px;margin:20px auto;border-radius:18px;padding:20px}
+.chip{background:#e7efec;color:#17352e;border-radius:20px;padding:7px 12px;margin:3px}.chip.on{background:#0d4f42;color:#fff}
+.menuItem{background:#fff;border:1px solid #cfdcd6;color:#17352e;text-align:left;min-height:64px}
+footer{position:fixed;bottom:0;left:0;right:0;background:#0d4f42;color:#fff;text-align:center;padding:8px;z-index:6}
+.err{background:#fde8e8;color:#8b1a1a;padding:12px;border-radius:10px;margin:10px 0}
+.login{max-width:420px;margin:7vh auto}.night{border:2px solid #c9971c;border-radius:14px;padding:12px;margin:10px 0;background:#fffaf0}
+@media(max-width:640px){.dash h1{font-size:25px}.grid{grid-template-columns:repeat(2,1fr)}}
+</style></head><body><div id="app">Loading…</div><div id="modal"></div>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+var D=null,SB=null,ME=null,VIEW='dashboard',CART=[],BILLSEC='All';
+var METHODS=['Cash','UPI','Card','Bank Transfer','Cheque','MakeMyTrip (MMT)','Agoda','Booking.com','Goibibo','Expedia','Cleartrip','Yatra','EaseMyTrip','STAAH','Other OTA / Portal'];
+var OTAS=METHODS.slice(5),SOURCES=['Walk-in','Phone / Direct'].concat(OTAS);
+var PERMS=[['rooms','Rooms'],['reservations','Reservations'],['calendar','Calendar'],['restaurant','Restaurant bills'],['reports','Reports'],['nightAudit','Night Audit'],['quotation','Quotation'],['setup','Setup'],['payments','Add payment'],['amend','Amend / Modify booking'],['cancelBooking','Cancel room bookings'],['cancelBill','Cancel restaurant bills'],['editBill','Edit / discount / cancel restaurant bills'],['reinstate','Reinstate check-in'],['partner','Partner Login / OTA'],['mail','Gmail'],['backup','Data backup']];
+function $(i){return document.getElementById(i)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function money(n){return '₹'+Math.round(+n||0).toLocaleString('en-IN')}
+function today(off){var d=new Date();d.setDate(d.getDate()+(off||0));return d.toISOString().slice(0,10)}
+function nights(a,b){var out=[],d=new Date(a+'T12:00:00'),e=new Date(b+'T12:00:00');while(d<e){out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()+1)}return out}
+// ---------- Supabase backend (GitHub Pages static site) ----------
+// Only the public anon key is used here. Row Level Security in
+// supabase-schema.sql decides what a logged-in user can read/write.
+// NEVER put the service_role key in config.js or this file.
+var TABLES={saveBooking:'bookings',saveBill:'rest_bills',saveRoom:'rooms',saveMenu:'menu_items',saveQuotation:'quotations',nightAudit:'night_audits'};
+function uid(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():'id'+Date.now()+Math.random().toString(16).slice(2)}
+function sbErr(e){return new Error((e&&e.message)?e.message:String(e))}
+async function upsertRow(table,obj){if(!obj.id)obj.id=uid();var r=await SB.from(table).upsert({id:String(obj.id),data:obj,updated_at:new Date().toISOString()});if(r.error)throw sbErr(r.error);return obj}
+async function fetchRows(table){var r=await SB.from(table).select('id,data');if(r.error)throw sbErr(r.error);return (r.data||[]).map(function(x){var o=x.data||{};o.id=x.id;return o})}
+async function call(action,p){p=p||{};
+ if(action=='savePayments'){var out=[];for(var i=0;i<(p.list||[]).length;i++){var x=p.list[i];x.cashier=x.cashier||(ME?ME.name:ME.email);out.push(await upsertRow('payments',x))}return out}
+ if(action=='saveSettings'){p.id='settings';return upsertRow('settings',p)}
+ if(action=='deleteMenu'){var r=await SB.from('menu_items').delete().eq('id',p.id);if(r.error)throw sbErr(r.error);return {ok:true}}
+ if(action=='saveUser'){var prof={email:String(p.email||'').trim().toLowerCase(),name:p.name||'',role:p.role||'Front Office',perms:p.perms||{}};
+   if(!prof.email)throw new Error('Staff email is mandatory.');
+   var r2=await SB.from('profiles').upsert(prof);if(r2.error)throw sbErr(r2.error);
+   return {id:prof.email,email:prof.email,loginId:prof.email,name:prof.name,role:prof.role,perms:prof.perms}}
+ if(action=='deleteUser'){var r3=await SB.from('profiles').delete().eq('email',p.id);if(r3.error)throw sbErr(r3.error);return {ok:true}}
+ if(TABLES[action]){if(action=='saveBooking'){p.amendedBy=ME?(ME.name||ME.email):'';p.amendedAt=new Date().toISOString()}return upsertRow(TABLES[action],p)}
+ throw new Error('Unknown action: '+action)}
+function busy(m){$('app').innerHTML='<div class="card">'+esc(m||'Loading…')+'</div>'}
+function can(p){return D&&D.me&&(D.me.role=='Owner'||(D.me.perms&&D.me.perms[p]))}
+function settings(){return D.settings||{}}
+function gstPct(rate){var s=settings();return (+rate<=(+s.gstThreshold||7500))?(+s.gstLow||5):(+s.gstHigh||18)}
+function configOk(){var c=window.PMS_CONFIG||{};return c.SUPABASE_URL&&c.SUPABASE_ANON_KEY&&c.SUPABASE_URL.indexOf('YOUR_')<0&&c.SUPABASE_ANON_KEY.indexOf('YOUR_')<0}
+function configView(){$('app').innerHTML='<div class="dash"><h1>Encore — A Boutique Resort</h1><div class="card login"><h2>Setup pending</h2><p>config.js me Supabase ka Project URL aur anon key daalna baaki hai. README-SETUP.txt ke steps follow karo.</p></div></div>'+foot()}
+async function boot(){try{
+ if(!configOk())return configView();
+ SB=window.supabase.createClient(window.PMS_CONFIG.SUPABASE_URL,window.PMS_CONFIG.SUPABASE_ANON_KEY);
+ var r=await SB.auth.getSession();if(r.error)throw sbErr(r.error);
+ if(!r.data.session)return loginView();
+ await load()}catch(e){loginView(e.message)}}
+async function load(){busy('Loading PMS…');
+ var u=await SB.auth.getUser();if(u.error||!u.data.user)return loginView();
+ var email=String(u.data.user.email||'').toLowerCase();
+ var pr=await SB.from('profiles').select('*');if(pr.error)throw sbErr(pr.error);
+ var profs=pr.data||[];var me=profs.filter(function(x){return x.email==email})[0];
+ if(!me){var ex=await SB.rpc('profiles_exist');
+   if(!ex.error&&ex.data===false)return ownerSetup(email);
+   return noAccessView(email)}
+ ME={id:me.email,email:me.email,loginId:me.email,name:me.name||me.email,role:me.role,perms:me.perms||{}};
+ var settingsRows=await fetchRows('settings');var st=settingsRows[0]||{};
+ if(st.serviceSuspended&&ME.role!='Owner')return suspendedView(st);
+ var all=await Promise.all([fetchRows('rooms'),fetchRows('bookings'),fetchRows('payments'),fetchRows('rest_bills'),fetchRows('menu_items'),fetchRows('quotations'),fetchRows('night_audits')]);
+ D={me:ME,rooms:all[0],bookings:all[1],payments:all[2],bills:all[3],menu:all[4],quotations:all[5],audits:all[6],settings:st,
+    users:profs.map(function(x){return {id:x.email,email:x.email,loginId:x.email,name:x.name,role:x.role,perms:x.perms||{}}}),resets:[]};
+ render()}
+function ownerSetup(email){$('app').innerHTML='<div class="dash"><h1>Encore — A Boutique Resort</h1><div class="card login"><h2>First Owner Setup</h2><p>You are logged in as <b>'+esc(email)+'</b>. Confirm yourself as Owner. You will control all staff access and the service lock.</p><div id="msg"></div><label>Your name</label><input id="nm" value="Sagar"><button style="width:100%" onclick="doSetup()">Make me Owner</button><p><button class="light" onclick="logout()">Logout</button></p></div></div>'+foot()}
+async function doSetup(){try{var u=await SB.auth.getUser();var email=String(u.data.user.email||'').toLowerCase();
+ var r=await SB.from('profiles').insert({email:email,name:$('nm').value.trim()||'Sagar',role:'Owner',perms:{}});
+ if(r.error)throw sbErr(r.error);await load()}catch(e){$('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
+function noAccessView(email){$('app').innerHTML='<div class="dash"><h1>Encore — A Boutique Resort</h1><div class="card login"><h2>No access yet</h2><p>'+esc(email)+' is logged in, but Owner has not given this email PMS access yet. Please contact Sagar.</p><button class="light" onclick="logout()">Logout</button></div></div>'+foot()}
+function suspendedView(st){D={me:ME,settings:st};$('app').innerHTML='<div class="dash"><h1>Encore — A Boutique Resort</h1><div class="card login"><h2>Service temporarily suspended</h2><p>Please contact Sagar.</p><button class="light" onclick="logout()">Logout</button></div></div>'+foot()}
+function loginView(err){$('app').innerHTML='<div class="dash"><h1>Encore — A Boutique Resort</h1><div class="card login"><h2>Login</h2>'+(err?'<div class="err">'+esc(err)+'</div>':'')+'<div id="msg"></div><label>EMAIL *</label><input id="lid" type="email" placeholder="Email" autocomplete="username"><label>PASSWORD *</label><input id="pw" type="password" autocomplete="current-password"><button style="width:100%" onclick="doLogin()">Login</button><p><button class="light" onclick="forgot()">Forgot password?</button></p></div></div>'+foot()}
+async function doLogin(){var em=$('lid').value.trim().toLowerCase(),pw=$('pw').value;
+ if(!em||!pw){$('msg').innerHTML='<div class="err">Email and password are mandatory.</div>';return}
+ try{var r=await SB.auth.signInWithPassword({email:em,password:pw});
+  if(r.error)throw new Error(/Invalid login credentials/i.test(r.error.message)?'Wrong email or password. Check and try again.':r.error.message);
+  await load()}catch(e){$('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
+async function forgot(){var em=prompt('Enter your login email');if(!em)return;
+ var r=await SB.auth.resetPasswordForEmail(em.trim().toLowerCase(),{redirectTo:window.location.href.split('#')[0]});
+ alert(r.error?r.error.message:'Password reset email sent. Open the link in that email, login here, then change your password from Setup. Owner can also reset it from the Supabase dashboard.')}
+function foot(){var s=D?settings():{};return '<footer>For any issue or booking help, contact — '+esc(s.contactName||'Sagar')+(s.contactPhone?' · <a style="color:#fff" href="tel:'+esc(s.contactPhone)+'">'+esc(s.contactPhone)+'</a>':'')+(s.contactEmail?' · <a style="color:#fff" href="mailto:'+esc(s.contactEmail)+'">'+esc(s.contactEmail)+'</a>':'')+'</footer>'}
+function head(){return '<header><b>Encore A Boutique Resort</b><button class="gold" onclick="go(\'dashboard\')">Dashboard</button><button class="light" onclick="load()">Refresh</button>'
+ +(can('partner')?'<button class="light" onclick="go(\'partner\')">Partner Login</button>':'')
+ +(can('mail')?'<button class="light" onclick="window.open(\'https://mail.google.com/\',\'_blank\')">Gmail</button>':'')
+ +'<span>'+esc(D.me.name||D.me.email)+'</span><button class="light" onclick="logout()">Logout</button></header>'}
+async function logout(){try{if(SB)await SB.auth.signOut()}catch(e){}D=null;ME=null;loginView()}
+async function changeMyPassword(){var pw=prompt('Enter new password (minimum 8 characters)');if(!pw)return;
+ if(pw.length<8)return alert('Password must be at least 8 characters.');
+ var r=await SB.auth.updateUser({password:pw});alert(r.error?r.error.message:'Password changed.')}
+async function toggleSuspended(){if(ME.role!='Owner')return alert('Only Owner can change the service lock.');
+ var st=Object.assign({},settings());var next=!st.serviceSuspended;
+ if(!confirm(next?'Suspend staff service? Staff will see: Service temporarily suspended. Please contact Sagar.':'Make service Active? Staff will be able to login and work.'))return;
+ st.serviceSuspended=next;st.suspensionLog=(st.suspensionLog||[]).concat([{by:ME.email,at:new Date().toISOString(),state:next?'Suspended':'Active'}]);
+ try{await call('saveSettings',st);await load();alert(next?'Service suspended. Staff access is blocked.':'Service is Active. Staff can login.')}catch(e){alert(e.message)}}
+function go(v){VIEW=v;render();window.scrollTo(0,0)}
+function activeBookings(){return D.bookings.filter(function(b){return b.status=='Reserved'||b.status=='In-House'})}
+function render(){if(!D)return;var h=head();
+ if(VIEW=='dashboard')h+=dashboard();else if(VIEW=='rooms')h+=roomsView();else if(VIEW=='reservations')h+=reservationsView();
+ else if(VIEW=='calendar')h+=calendarView();else if(VIEW=='inhouse')h+=inhouseView();else if(VIEW=='restaurant')h+=restaurantView();
+ else if(VIEW=='reports')h+=reportsView();else if(VIEW=='night')h+=nightView();else if(VIEW=='quotation')h+=quotationView();
+ else if(VIEW=='history')h+=historyView();else if(VIEW=='setup')h+=setupView();else if(VIEW=='partner')h+=partnerView();
+ $('app').innerHTML=h+foot()}
+function tile(v,icon,label,perm,badge){if(perm&&!can(perm))return '';return '<button class="tile" onclick="go(\''+v+'\')"><span>'+icon+'</span>'+label+(badge!=null?' <small>('+badge+')</small>':'')+'</button>'}
+function dashboard(){var arr=activeBookings().filter(function(b){return b.checkIn==today()}).length;
+ var inh=D.bookings.filter(function(b){return b.status=='In-House'}).length;
+ var open=D.bills.filter(function(b){return b.status=='Open'}).length;
+ return '<div class="dash" style="min-height:calc(100vh - 60px)"><h1>Encore — A Boutique Resort</h1>'
+ +(settings().serviceSuspended&&D.me.role=='Owner'?'<div class="err" style="max-width:900px;margin:0 auto 14px"><b>Service is SUSPENDED for staff.</b> Payment decide ho jaye to Setup se Active karo.</div>':'')
+ +'<div class="grid">'
+ +(can('reservations')?'<button class="tile" onclick="bookingForm()"><span>➕</span>New Reservation</button>':'')
+ +(can('rooms')?'<button class="tile" onclick="bookingForm(null,true)"><span>🔑</span>Check-in Guest</button>':'')
+ +(can('restaurant')?'<button class="tile" onclick="go(\'restaurant\')"><span>🧾</span>Post Restaurant Bill</button>':'')
+ +tile('rooms','🛏️','Rooms','rooms',D.rooms.length)+tile('reservations','📅','Reservations','reservations',arr+' arrivals')
+ +tile('calendar','🗓️','Calendar','calendar')+tile('inhouse','👥','In-House','rooms',inh)
+ +tile('restaurant','🍽️','Restaurant','restaurant',open+' open')+tile('reports','📊','Reports','reports')
+ +tile('night','🌙','Night Audit','nightAudit')+tile('quotation','📄','Quotation','quotation')
+ +tile('history','🕘','History','rooms')+tile('setup','⚙️','Setup','setup')
+ +(can('partner')?'<button class="tile" onclick="go(\'partner\')"><span>🔗</span>Partner Login</button>':'')
+ +(can('mail')?'<button class="tile" onclick="window.open(\'https://mail.google.com/\',\'_blank\')"><span>✉️</span>Gmail</button>':'')
+ +'</div></div>'}
+// ---------- totals ----------
+function bookingBills(b){return D.bills.filter(function(x){return x.bookingId==b.id&&x.status!='Cancelled'})}
+function billTotal(x){var sub=(x.items||[]).reduce(function(s,i){return s+i.qty*i.price},0);
+ var disc=x.discountType=='percent'?sub*(+x.discount||0)/100:(+x.discount||0);var after=Math.max(0,sub-disc);
+ var sc=x.serviceCharge?after*(+settings().serviceCharge||5)/100:0;var gst=(after+sc)*(+settings().restGst||5)/100;
+ return {sub:sub,disc:disc,sc:sc,gst:gst,total:after+sc+gst}}
+function paymentsFor(kind,id){return D.payments.filter(function(p){return p.kind==kind&&p.refId==id})}
+function paidFor(kind,id){return paymentsFor(kind,id).reduce(function(s,p){return s+(+p.amount||0)},0)}
+function bookingTotals(b){var room=0,gst=0,g5=0,g18=0;(b.nightly||[]).forEach(function(n){room+=+n.rate||0;var g=(+n.rate||0)*gstPct(n.rate)/100;gst+=g;if(gstPct(n.rate)==(+settings().gstLow||5))g5+=g;else g18+=g});
+ var food=bookingBills(b).reduce(function(s,x){return s+billTotal(x).total},0);
+ var other=(b.otherCharges||[]).reduce(function(s,c){return s+(+c.amount||0)},0);
+ var extra=(+b.extraCharge||0);var sc=b.serviceCharge?(room+gst)*(+settings().serviceCharge||5)/100:0;
+ var total=room+gst+sc+food+other+extra;var paid=paidFor('booking',b.id);
+ return {room:room,gst:gst,g5:g5,g18:g18,sc:sc,food:food,other:other,extra:extra,total:total,paid:paid,balance:total-paid}}
+function roomOf(b){var r=D.rooms.filter(function(x){return x.id==b.roomId})[0];return r?r.number:'Not allocated'}
+function bookingRow(b){var t=bookingTotals(b);
+ return '<tr><td>'+esc(b.guest)+'<br><small>'+esc(b.phone||'')+'</small></td><td>'+b.checkIn+' → '+b.checkOut+'</td><td>'+esc(roomOf(b))+'<br>'+esc(b.roomType)+' · '+esc(b.package)+'</td><td>'+esc(b.source||'')+'<br><small>'+esc(b.bookingId||'')+'</small></td><td>'+money(t.total)+'<br>Bal '+money(t.balance)+'</td><td><span class="badge">'+esc(b.status)+'</span></td><td>'
+ +(b.status=='Reserved'?'<button onclick="checkinBooking(\''+b.id+'\')">Check-in now</button> ':'')
+ +(b.status=='In-House'?'<button class="gold" onclick="checkoutBooking(\''+b.id+'\')">Check-out</button> ':'')
+ +'<button class="gold" onclick="bookingForm(\''+b.id+'\')">Amend booking — rate / package / dates</button> '
+ +'<button class="light" onclick="bookingDetail(\''+b.id+'\')">Open</button> '
+ +'<button class="light" onclick="printGRC(\''+b.id+'\')">Print GRC</button></td></tr>'}
+function bookingTable(list){if(!list.length)return '<p>No bookings.</p>';
+ return '<div class="scroll"><table><tr><th>Guest</th><th>Dates</th><th>Room / Type</th><th>Source</th><th>Total / Balance</th><th>Status</th><th>Action</th></tr>'+list.map(bookingRow).join('')+'</table></div>'}
+function roomsView(){var h='<div class="card"><h2>Rooms ('+D.rooms.length+')</h2><button class="gold" onclick="bookingForm()">+ New reservation</button> <button onclick="bookingForm(null,true)">Direct check-in</button></div><div class="card scroll"><table><tr><th>Room</th><th>Type</th><th>Status</th><th>Guest</th><th>Dates / Balance</th><th></th></tr>';
+ D.rooms.slice().sort(function(a,b){return String(a.number).localeCompare(String(b.number),undefined,{numeric:true})}).forEach(function(r){
+  var b=D.bookings.filter(function(x){return x.roomId==r.id&&x.status=='In-House'})[0];
+  h+='<tr><td><b>'+esc(r.number)+'</b></td><td>'+esc(r.type)+'</td><td>'+(b?'<span class="badge">Occupied</span>':'Vacant')+'</td><td>'+(b?esc(b.guest):'')+'</td><td>'+(b?b.checkIn+' → '+b.checkOut+' · Bal '+money(bookingTotals(b).balance):'')+'</td><td>'+(b?'<button class="light" onclick="bookingDetail(\''+b.id+'\')">Open guest</button>':'<button onclick="bookingForm(null,true,\''+r.id+'\')">Check-in</button>')+'</td></tr>'});
+ var fut=activeBookings().filter(function(b){return b.checkIn>today()}).sort(function(a,b){return a.checkIn<b.checkIn?-1:1});
+ return h+'</table></div><div class="card"><h2>Future / Upcoming bookings</h2>'+bookingTable(fut)+'</div>'}
+function reservationsView(){var list=activeBookings().sort(function(a,b){return a.checkIn<b.checkIn?-1:1});
+ return '<div class="card"><h2>Reservations</h2><button class="gold" onclick="bookingForm()">+ New reservation</button> <button onclick="groupForm()">Group booking</button></div><div class="card"><h3>Today\'s arrivals</h3>'+bookingTable(list.filter(function(b){return b.checkIn==today()}))+'</div><div class="card"><h3>Future / Upcoming bookings</h3>'+bookingTable(list.filter(function(b){return b.checkIn>today()}))+'</div>'}
+function inhouseView(){var list=D.bookings.filter(function(b){return b.status=='In-House'}).sort(function(a,b){return String(roomOf(a)).localeCompare(String(roomOf(b)),undefined,{numeric:true})});
+ return '<div class="card"><h2>In-House Guests</h2>'+bookingTable(list)+'</div>'}
+function historyView(){var list=D.bookings.filter(function(b){return ['Checked-Out','Cancelled','No-Show'].indexOf(b.status)>=0}).sort(function(a,b){return a.checkIn<b.checkIn?1:-1});
+ return '<div class="card"><h2>History</h2>'+bookingTable(list)+'</div>'}
+function calendarView(){var start=window._calStart||today();var days=[];for(var i=0;i<14;i++){var d=new Date(start+'T12:00:00');d.setDate(d.getDate()+i);days.push(d.toISOString().slice(0,10))}
+ var h='<div class="card"><h2>Calendar — rooms by dates with booking bars</h2><div class="row"><div><label>From date</label><input type="date" value="'+start+'" onchange="window._calStart=this.value;render()"></div></div>';
+ ['Lake View','Pool View'].forEach(function(type){var total=D.rooms.filter(function(r){return r.type==type}).length;
+  h+='<h3>'+type+' ('+total+' rooms)</h3><div class="scroll"><table><tr><th>Available</th>'+days.map(function(d){return '<th>'+d.slice(5)+'</th>'}).join('')+'</tr><tr><td>Free rooms</td>';
+  days.forEach(function(d){var used=activeBookings().filter(function(b){return b.roomType==type&&b.checkIn<=d&&b.checkOut>d}).length;
+   h+='<td><b>'+Math.max(0,total-used)+'</b> <button class="light" onclick="bookingForm(null,false,null,\''+d+'\',\''+type+'\')">+</button></td>'});
+  h+='</tr>';
+  activeBookings().filter(function(b){return b.roomType==type&&b.checkOut>days[0]&&b.checkIn<=days[13]}).forEach(function(b){
+   h+='<tr><td>'+esc(b.guest)+'<br><small>'+esc(b.source||'')+(b.roomId?'':' · Not allocated')+'</small></td>';
+   days.forEach(function(d){var on=b.checkIn<=d&&b.checkOut>d;
+    h+='<td style="'+(on?'background:#0d4f42;color:#fff;'+(b.roomId?'':'border:2px dashed #c9971c;'):'')+'">'+(on?'<a href="#" style="color:#fff" onclick="bookingDetail(\''+b.id+'\');return false">'+esc(b.guest.split(' ')[0])+'</a>':'')+'</td>'});
+   h+='</tr>'});
+  h+='</table></div>'});
+ return h+'</div>'}
+function modal(html){$('modal').innerHTML='<div class="modal"><div class="box">'+html+'<p><button class="light" onclick="closeModal()">Close</button></p></div></div>'}
+function closeModal(){$('modal').innerHTML=''}
+function opts(list,val){return list.map(function(x){return '<option '+(x==val?'selected':'')+'>'+esc(x)+'</option>'}).join('')}
+// split payment rows
+function payRowsHtml(prefix){return '<div id="'+prefix+'Rows"></div><button type="button" class="gold" onclick="addPayRow(\''+prefix+'\')">Add another payment / Split payment</button><p id="'+prefix+'Sum"></p>'}
+function addPayRow(prefix,method,amount){var d=document.createElement('div');d.className='row payrow';
+ d.innerHTML='<div><label>Payment method</label><select class="pm">'+opts(METHODS,method||'Cash')+'</select></div>'
+ +'<div><label>Amount ₹</label><input class="pa" type="number" value="'+(amount||'')+'" oninput="paySum(\''+prefix+'\')"></div>'
+ +'<div><label>Reference / Booking ID / Cheque No / Card last 4</label><input class="pr"></div>'
+ +'<div><label>Cashier name *</label><input class="pc" value="'+esc(D.me.name||D.me.loginId)+'"></div>';
+ $(prefix+'Rows').appendChild(d);paySum(prefix)}
+function paySum(prefix){var s=0;document.querySelectorAll('#'+prefix+'Rows .pa').forEach(function(i){s+=+i.value||0});
+ var el=$(prefix+'Sum');if(el)el.innerHTML='Payment entered: <b>'+money(s)+'</b>'}
+function collectPayments(prefix,kind,refId){var out=[],rows=document.querySelectorAll('#'+prefix+'Rows .payrow');
+ for(var i=0;i<rows.length;i++){var m=rows[i].querySelector('.pm').value,a=+rows[i].querySelector('.pa').value||0,
+  ref=rows[i].querySelector('.pr').value.trim(),cash=rows[i].querySelector('.pc').value.trim();
+  if(!a)continue;if(!cash)throw new Error('Cashier name is mandatory — please fill it.');
+  if(m=='UPI'&&!ref)throw new Error('UPI reference number is mandatory.');
+  if(m=='Card'&&ref.length<4)throw new Error('Card invoice / last 4 digits are mandatory.');
+  if(m=='Bank Transfer'&&!ref)throw new Error('Bank account / transaction ID is mandatory.');
+  if(m=='Cheque'&&!ref)throw new Error('Cheque number is mandatory.');
+  if(OTAS.indexOf(m)>=0&&!ref)throw new Error('Booking ID is mandatory for OTA advance ('+m+').');
+  out.push({kind:kind,refId:refId,method:m,amount:a,reference:ref,cashier:cash,at:new Date().toISOString()})}
+ return out}
+// ---------- booking form ----------
+var CURB=null;
+function pkgRate(type,pkg){var pr=settings().packageRates||{};return +pr[type+'|'+pkg]||0}
+function bookingForm(id,direct,roomId,date,type){
+ var b=id?D.bookings.filter(function(x){return x.id==id})[0]:null;CURB=b;
+ var ci=b?b.checkIn:(date||today()),co=b?b.checkOut:today(1);
+ modal('<h2>'+(b?'Amend booking':direct?'Direct check-in':'New reservation')+'</h2><div id="bmsg"></div>'
+ +'<div class="row"><div><label>Guest name *</label><input id="bg" value="'+esc(b?b.guest:'')+'"></div>'
+ +'<div><label>Phone'+(direct||(b&&b.status=='In-House')?' * (10 digit)':'')+'</label><input id="bp" value="'+esc(b?b.phone:'')+'"></div></div>'
+ +'<div class="row"><div><label>Check-in date *</label><input id="bci" type="date" value="'+ci+'" onchange="nightPanel()"></div>'
+ +'<div><label>Check-out date *</label><input id="bco" type="date" value="'+co+'" onchange="nightPanel()"></div></div>'
+ +'<div class="night"><b>Room rates — date-wise</b><p><small>Increase the check-out date and a new rate box appears for every extra night. GST is automatic: up to '+money(settings().gstThreshold||7500)+' → '+(settings().gstLow||5)+'%, above → '+(settings().gstHigh||18)+'%.</small></p>'
+ +'<div class="row"><div><label>Same rate for all nights ₹</label><input id="bsame" type="number"></div><div><br><button class="light" onclick="sameRate()">Apply to all nights</button></div></div>'
+ +'<div id="bnights"></div><p id="btotal"></p></div>'
+ +'<div class="row"><div><label>Room type</label><select id="btype" onchange="nightPanel(true)">'+opts(['Lake View','Pool View'],b?b.roomType:(type||'Lake View'))+'</select></div>'
+ +'<div><label>Meal package</label><select id="bpkg" onchange="nightPanel(true)">'+opts(['EP','CP','MAP','AP'],b?b.package:'EP')+'</select></div>'
+ +'<div><label>Source / Portal</label><select id="bsrc">'+opts(SOURCES,b?b.source:'Walk-in')+'</select></div>'
+ +'<div><label>Booking ID (OTA)</label><input id="bbid" value="'+esc(b?b.bookingId:'')+'"></div></div>'
+ +'<div class="row"><div><label>Adults</label><input id="bad" type="number" value="'+(b?b.adults:2)+'"></div>'
+ +'<div><label>Children</label><input id="bch" type="number" value="'+(b?b.children:0)+'"></div>'
+ +'<div><label>Extra person charge ₹</label><input id="bextra" type="number" value="'+(b?b.extraCharge:0)+'"></div></div>'
+ +'<div class="row"><div><label>Company name (for GST bill)</label><input id="bcomp" value="'+esc(b?b.company:'')+'"></div>'
+ +'<div><label>Guest GST number</label><input id="bgst" value="'+esc(b?b.guestGst:'')+'"></div></div>'
+ +'<label>Notes</label><textarea id="bnotes">'+esc(b?b.notes:'')+'</textarea>'
+ +'<label><input type="checkbox" id="bsc" style="width:auto" '+((b?b.serviceCharge:settings().serviceRoomDefault)?'checked':'')+'> Add '+(settings().serviceCharge||5)+'% service charge on room bill</label>'
+ +'<h3>Advance / payment (split payment allowed)</h3>'+payRowsHtml('bp')
+ +'<p><button class="gold" onclick="saveBookingForm('+(direct?'true':'false')+',\''+(roomId||'')+'\')">Save booking</button></p>');
+ addPayRow('bp');nightPanel()}
+function nightPanel(refill){var ci=$('bci').value,co=$('bco').value;if(!ci||!co)return;
+ var ns=nights(ci,co);var old={};document.querySelectorAll('.nrate').forEach(function(i){old[i.dataset.date]=i.value});
+ if(CURB)(CURB.nightly||[]).forEach(function(n){if(old[n.date]==null)old[n.date]=n.rate});
+ var def=pkgRate($('btype').value,$('bpkg').value);
+ $('bnights').innerHTML=ns.length?ns.map(function(d){var v=refill&&def?def:(old[d]!=null?old[d]:def);
+  return '<div class="row"><div><label>'+d+'</label><input class="nrate" data-date="'+d+'" type="number" value="'+v+'" oninput="nightTotal()"></div><div><br><span class="ngst"></span></div></div>'}).join('')
+  :'<div class="err">Check-out date must be after check-in date.</div>';nightTotal()}
+function sameRate(){var v=$('bsame').value;document.querySelectorAll('.nrate').forEach(function(i){i.value=v});nightTotal()}
+function nightTotal(){var room=0,gst=0;document.querySelectorAll('.nrate').forEach(function(i){var r=+i.value||0;room+=r;gst+=r*gstPct(r)/100;
+  var s=i.closest('.row').querySelector('.ngst');if(s)s.textContent='GST '+gstPct(r)+'% = '+money(r*gstPct(r)/100)});
+ var el=$('btotal');if(el)el.innerHTML='Room total <b>'+money(room)+'</b> + GST <b>'+money(gst)+'</b> = <b>'+money(room+gst)+'</b>'}
+async function saveBookingForm(direct,roomId){try{
+ var guest=$('bg').value.trim(),phone=$('bp').value.replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'');
+ if(!guest)throw new Error('Guest name: This information is mandatory — please fill it.');
+ var status=CURB?CURB.status:(direct?'In-House':'Reserved');
+ if(status=='In-House'&&phone.length!=10)throw new Error('Phone: proper 10-digit number is mandatory at check-in.');
+ var ci=$('bci').value,co=$('bco').value,ns=nights(ci,co);
+ if(!ns.length)throw new Error('Check-out date must be after check-in date.');
+ if(!CURB&&!confirm('Is this the confirmed check-in date? '+ci))return;
+ var nightly=ns.map(function(d){var i=document.querySelector('.nrate[data-date="'+d+'"]');return {date:d,rate:+i.value||0}});
+ var type=$('btype').value;
+ var clash=activeBookings().filter(function(x){return x.roomType==type&&(!CURB||x.id!=CURB.id)&&x.checkIn<co&&x.checkOut>ci});
+ var cap=D.rooms.filter(function(r){return r.type==type}).length;
+ for(var k=0;k<ns.length;k++){var used=clash.filter(function(x){return x.checkIn<=ns[k]&&x.checkOut>ns[k]}).length;
+  if(used>=cap)throw new Error('No '+type+' room available on '+ns[k]+' (all '+cap+' booked).')}
+ var b=Object.assign({},CURB||{},{guest:guest,phone:phone,checkIn:ci,checkOut:co,nightly:nightly,roomType:type,
+  package:$('bpkg').value,source:$('bsrc').value,bookingId:$('bbid').value.trim(),adults:+$('bad').value||2,
+  children:+$('bch').value||0,extraCharge:+$('bextra').value||0,company:$('bcomp').value.trim(),
+  guestGst:$('bgst').value.trim(),notes:$('bnotes').value,serviceCharge:$('bsc').checked,status:status,
+  roomId:CURB?CURB.roomId:(direct?roomId||null:null),otherCharges:CURB?CURB.otherCharges||[]:[],groupName:CURB?CURB.groupName||'':''});
+ if(b.adults+b.children>2&&!b.extraCharge&&!confirm('Extra person entered. Keep extra charge at ₹0?'))return;
+ var pays=collectPayments('bp','booking',b.id||'new');
+ b=await call('saveBooking',b);
+ pays.forEach(function(p){p.refId=b.id});if(pays.length)await call('savePayments',{list:pays});
+ closeModal();await load();alert('Booking saved: '+b.guest+' '+b.checkIn+' → '+b.checkOut);
+ if(pays.length&&confirm('Print advance receipt?'))printReceipt(b,pays[pays.length-1]);
+ }catch(e){$('bmsg').innerHTML='<div class="err">'+esc(e.message)+'</div>';window.scrollTo(0,0)}}
+function groupForm(){modal('<h2>Group booking</h2><p>Save each guest of the group one by one with the same group name — or use New reservation and write group name in Notes. Rooms are allocated only at check-in.</p><label>Group name</label><input id="gname"><button class="gold" onclick="closeModal();bookingForm()">Add first guest</button>')}
+async function checkinBooking(id){var b=D.bookings.filter(function(x){return x.id==id})[0];
+ var free=D.rooms.filter(function(r){return r.type==b.roomType&&!D.bookings.some(function(x){return x.roomId==r.id&&x.status=='In-House'})});
+ if(!free.length)return alert('No vacant '+b.roomType+' room right now.');
+ var list=free.map(function(r,i){return (i+1)+'. Room '+r.number}).join('\n');
+ var pick=prompt('Allocate room for '+b.guest+' ('+b.roomType+'):\n'+list+'\nType number:','1');
+ if(!pick)return;var room=free[+pick-1];if(!room)return alert('Wrong choice.');
+ var phone=prompt('Guest 10-digit mobile number *',b.phone||'');if(!phone)return;
+ phone=phone.replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'');
+ if(phone.length!=10)return alert('Proper 10-digit number is mandatory at check-in.');
+ b.roomId=room.id;b.phone=phone;b.status='In-House';
+ await call('saveBooking',b);await load();alert('Checked in: '+b.guest+' → Room '+room.number)}
+async function checkoutBooking(id){var b=D.bookings.filter(function(x){return x.id==id})[0];var t=bookingTotals(b);
+ if(!confirm('Do you want to check out this room?'))return;
+ if(!confirm('Have you collected the room key?'))return;
+ if(t.balance>0){bookingDetail(id,true);alert('Balance due '+money(t.balance)+' — collect payment first (split payment allowed), then check out.');return}
+ if(!confirm('Have you collected all the payment?'))return;
+ b.status='Checked-Out';await call('saveBooking',b);await load();printBill(b)}
+function bookingDetail(id,focusPay){var b=D.bookings.filter(function(x){return x.id==id})[0];var t=bookingTotals(b);
+ var bills=bookingBills(b).slice().sort(function(a,c){return a.at<c.at?-1:1});
+ var pays=paymentsFor('booking',b.id);
+ modal('<h2>'+esc(b.guest)+' <span class="badge">'+esc(b.status)+'</span></h2>'
+ +'<p><button class="gold" onclick="bookingForm(\''+b.id+'\')">Amend booking — rate / package / dates</button> '
+ +'<button class="light" onclick="printGRC(\''+b.id+'\')">Print GRC</button> <button class="light" onclick="printBillById(\''+b.id+'\')">Print bill</button></p>'
+ +'<p>Room '+esc(roomOf(b))+' · '+esc(b.roomType)+' · '+esc(b.package)+' · '+b.checkIn+' → '+b.checkOut+'<br>Phone '+esc(b.phone||'-')+' · '+esc(b.source||'')+' '+esc(b.bookingId||'')+(b.amendedBy?'<br><small>Amended by '+esc(b.amendedBy)+'</small>':'')+'</p>'
+ +'<h3>Room charges (date-wise)</h3><div class="scroll"><table><tr><th>Date</th><th>Rate</th><th>GST</th></tr>'
+ +(b.nightly||[]).map(function(n){return '<tr><td>'+n.date+'</td><td>'+money(n.rate)+'</td><td>'+gstPct(n.rate)+'% '+money(n.rate*gstPct(n.rate)/100)+'</td></tr>'}).join('')+'</table></div>'
+ +'<h3>Restaurant bills posted to room (date-wise)</h3>'+(bills.length?'<div class="scroll"><table><tr><th>Date</th><th>Posting</th><th>Items</th><th>Total</th><th></th></tr>'
+  +bills.map(function(x){return '<tr><td>'+String(x.at).slice(0,10)+'</td><td>'+esc(x.postingId)+' '+esc(x.memberName||'')+'</td><td>'+x.items.map(function(i){return esc(i.name)+' x'+i.qty}).join(', ')+'</td><td>'+money(billTotal(x).total)+'</td><td><button class="light" onclick="billDetail(\''+x.id+'\')">Open</button></td></tr>'}).join('')+'</table></div>':'<p>No food bills yet.</p>')
+ +'<h3>Other charges</h3>'+((b.otherCharges||[]).map(function(c){return '<p>'+esc(c.note)+' — '+money(c.amount)+'</p>'}).join('')||'<p>None</p>')
+ +'<div class="row"><div><label>Other charge amount ₹</label><input id="ocamt" type="number"></div><div><label>Reference / narration *</label><input id="ocnote" placeholder="e.g. Breakage of glass"></div></div><button class="light" onclick="addOther(\''+b.id+'\')">Add other charge</button>'
+ +'<h3>Payments</h3>'+(pays.length?pays.map(function(p){return '<p>'+String(p.at).slice(0,10)+' · '+esc(p.method)+' · '+money(p.amount)+' · '+esc(p.reference||'')+' · '+esc(p.cashier||'')+' <button class="light" onclick="printReceiptById(\''+b.id+'\',\''+p.id+'\')">Print receipt</button></p>'}).join(''):'<p>No payment yet.</p>')
+ +'<p><b>Total '+money(t.total)+' · Paid '+money(t.paid)+' · Balance '+money(t.balance)+'</b></p>'
+ +'<h3>Add payment / collect balance</h3>'+payRowsHtml('dp')
+ +'<p><button class="gold" onclick="addBookingPayment(\''+b.id+'\')">Save payment</button> '
+ +(b.status=='In-House'?'<button onclick="closeModal();checkoutBooking(\''+b.id+'\')">Check-out</button> ':'')
+ +(b.status=='Reserved'?'<button onclick="closeModal();checkinBooking(\''+b.id+'\')">Check-in now</button> ':'')+'</p>'
+ +'<p>'+(can('cancelBooking')?'<button class="red" onclick="cancelBooking(\''+b.id+'\')">Cancel booking</button> ':'')
+ +((b.status=='Cancelled'||b.status=='No-Show'||b.status=='Checked-Out')&&can('reinstate')?'<button onclick="reinstate(\''+b.id+'\')">Reinstate check-in</button>':'')+'</p>');
+ addPayRow('dp','Cash',t.balance>0?Math.round(t.balance):'')}
+async function addOther(id){var b=D.bookings.filter(function(x){return x.id==id})[0];
+ var amt=+$('ocamt').value||0,note=$('ocnote').value.trim();
+ if(!amt||!note)return alert('Amount and reference/narration are mandatory.');
+ b.otherCharges=b.otherCharges||[];b.otherCharges.push({amount:amt,note:note,at:new Date().toISOString()});
+ await call('saveBooking',b);await load();bookingDetail(id)}
+async function addBookingPayment(id){try{var pays=collectPayments('dp','booking',id);
+ if(!pays.length)return alert('Enter payment amount.');
+ await call('savePayments',{list:pays});await load();bookingDetail(id);
+ var b=D.bookings.filter(function(x){return x.id==id})[0];
+ if(confirm('Print advance receipt?'))printReceipt(b,pays[pays.length-1]);
+ }catch(e){alert(e.message)}}
+async function cancelBooking(id){var b=D.bookings.filter(function(x){return x.id==id})[0];
+ var reason=prompt('Cancellation reason');if(reason==null)return;
+ var charge=prompt('Cancellation charge ₹ (0 for demo / no charge)','0');if(charge==null)return;
+ b.status='Cancelled';b.cancelReason=reason;b.cancelledBy=D.me.name||D.me.loginId;b.cancelledAt=new Date().toISOString();
+ await call('saveBooking',b);
+ if(+charge>0)await call('savePayments',{list:[{kind:'booking',refId:id,method:'Cash',amount:+charge,reference:'Cancellation charge',cashier:D.me.name,at:new Date().toISOString()}]});
+ closeModal();await load()}
+async function reinstate(id){var b=D.bookings.filter(function(x){return x.id==id})[0];
+ b.status='In-House';if(!b.roomId)return alert('Allocate a room first from Reservations check-in.');
+ await call('saveBooking',b);closeModal();await load()}
+// ---------- restaurant ----------
+function restaurantView(){var secs=['All'];D.menu.forEach(function(m){if(secs.indexOf(m.section)<0)secs.push(m.section)});
+ var items=D.menu.filter(function(m){return BILLSEC=='All'||m.section==BILLSEC});
+ var postOpts=[];for(var i=101;i<=110;i++)postOpts.push('CL'+i);postOpts.push('CLC','RS');
+ D.rooms.forEach(function(r){postOpts.push('RM'+r.number)});
+ var h='<div class="card"><h2>Restaurant Billing</h2><div class="row">'
+ +'<div><label>Posting ID *</label><select id="rpost" onchange="postHint()">'+opts(postOpts,'CL101')+'</select></div>'
+ +'<div><label>Member Name</label><input id="rmember" placeholder="e.g. RM1014 or guest name"></div>'
+ +'<div><label>Cashier name *</label><input id="rcash" value="'+esc(D.me.name||D.me.loginId)+'"></div></div>'
+ +'<p id="rposthint"></p>'
+ +'<label>Search item</label><input id="rsearch" oninput="menuGrid()" placeholder="Type item name…">'
+ +'<div>'+secs.map(function(s){return '<button class="chip '+(s==BILLSEC?'on':'')+'" onclick="BILLSEC=\''+esc(s).replace(/'/g,"\\'")+'\';render()">'+esc(s)+'</button>'}).join('')+'</div>'
+ +'<div id="rmenu" class="grid" style="margin-top:10px"></div></div>'
+ +'<div class="card"><h3>Current bill</h3><div id="rcart"></div>'
+ +'<div class="row"><div><label>Manual item name</label><input id="rman"></div><div><label>Price ₹</label><input id="rmanp" type="number"></div></div>'
+ +'<button class="light" onclick="addManual()">Add manual item</button>'
+ +'<div class="row"><div><label>Discount</label><input id="rdisc" type="number" value="0" oninput="cartView()"></div>'
+ +'<div><label>Discount type</label><select id="rdisct" onchange="cartView()"><option value="amount">₹ Amount</option><option value="percent">% Percent</option></select></div></div>'
+ +'<label><input type="checkbox" id="rsc" style="width:auto" '+(settings().serviceRestDefault?'checked':'')+' onchange="cartView()"> Add '+(settings().serviceCharge||5)+'% service charge</label>'
+ +'<h3>Payment (split payment allowed)</h3>'+payRowsHtml('rp')
+ +'<p><button class="gold" onclick="saveRestBill(false)">Post bill / Keep Open</button> '
+ +'<button onclick="saveRestBill(true)">Post &amp; collect payment</button></p></div>'
+ +'<div class="card"><h2>All bills</h2>'+billTable(D.bills.slice().sort(function(a,b){return a.at<b.at?1:-1}))+'</div>';
+ setTimeout(function(){menuGrid();cartView();addPayRow('rp');postHint()},0);return h}
+function postHint(){var v=$('rpost').value,el=$('rposthint');if(!el)return;
+ if(v.indexOf('RM')==0){var num=v.slice(2);var room=D.rooms.filter(function(r){return r.number==num})[0];
+  var b=room?D.bookings.filter(function(x){return x.roomId==room.id&&x.status=='In-House'})[0]:null;
+  el.innerHTML=b?'Posting to <b>Room '+num+' — '+esc(b.guest)+'</b> (food bill will add to room folio)':'<span class="err">No guest is in-house in Room '+num+' right now.</span>'}
+ else if(v=='RS')el.innerHTML='Posting to <b>Room Service</b>. Member Name me RM + room number likho, jaise RM1014.';
+ else el.innerHTML='Posting to <b>Cliff Cafe table '+v+'</b> (walk-in). Bill Open rahega, baad me item add kar sakte ho.'}
+function menuGrid(){var q=($('rsearch').value||'').toLowerCase();
+ var items=D.menu.filter(function(m){return (BILLSEC=='All'||m.section==BILLSEC)&&m.name.toLowerCase().indexOf(q)>=0});
+ $('rmenu').innerHTML=items.map(function(m){return '<button class="menuItem" onclick="addCart(\''+m.id+'\')"><b>'+esc(m.name)+'</b><br>'+money(m.price)+'<br><small>'+esc(m.section)+'</small></button>'}).join('')||'<p>No item found.</p>'}
+function addCart(id){var m=D.menu.filter(function(x){return x.id==id})[0];
+ var ex=CART.filter(function(c){return c.name==m.name})[0];
+ if(ex)ex.qty++;else CART.push({name:m.name,price:+m.price,qty:1,narration:'',category:m.category});cartView()}
+function addManual(){var n=$('rman').value.trim(),p=+$('rmanp').value||0;
+ if(!n||!p)return alert('Manual item name and price are mandatory.');
+ CART.push({name:n,price:p,qty:1,narration:'',category:'Food'});cartView()}
+function cartView(){var el=$('rcart');if(!el)return;
+ if(!CART.length){el.innerHTML='<p>No items yet. Tap menu item to add.</p>';return}
+ var fake={items:CART,discount:+($('rdisc')?$('rdisc').value:0),discountType:$('rdisct')?$('rdisct').value:'amount',serviceCharge:$('rsc')?$('rsc').checked:true};
+ var t=billTotal(fake);
+ el.innerHTML='<div class="scroll"><table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Narration (KOT)</th><th></th></tr>'
+ +CART.map(function(c,i){return '<tr><td>'+esc(c.name)+'</td><td><button class="light" onclick="CART['+i+'].qty=Math.max(1,CART['+i+'].qty-1);cartView()">-</button> '+c.qty+' <button class="light" onclick="CART['+i+'].qty++;cartView()">+</button></td><td>'+money(c.price)+'</td><td>'+money(c.qty*c.price)+'</td><td><input value="'+esc(c.narration||'')+'" placeholder="no garlic, extra spicy" onchange="CART['+i+'].narration=this.value"></td><td><button class="red" onclick="CART.splice('+i+',1);cartView()">x</button></td></tr>'}).join('')
+ +'</table></div><p>Subtotal '+money(t.sub)+' · Discount '+money(t.disc)+' · Service charge '+money(t.sc)+' · GST '+(settings().restGst||5)+'% '+money(t.gst)+'<br><b>Total bill '+money(t.total)+'</b></p>'}
+async function saveRestBill(collect){try{
+ if(!CART.length)throw new Error('Add at least one item.');
+ var post=$('rpost').value,member=$('rmember').value.trim(),cash=$('rcash').value.trim();
+ if(!cash)throw new Error('Cashier name is mandatory — please fill it.');
+ var booking=null,roomNum=null;
+ var rmMatch=(post.indexOf('RM')==0?post:member.toUpperCase()).match(/^RM(\d+)$/);
+ if(rmMatch){roomNum=rmMatch[1];var room=D.rooms.filter(function(r){return r.number==roomNum})[0];
+  booking=room?D.bookings.filter(function(x){return x.roomId==room.id&&x.status=='In-House'})[0]:null;
+  if(!booking&&post.indexOf('RM')==0)throw new Error('No guest is in-house in Room '+roomNum+'. Bill cannot be posted to this room.')}
+ var bill={postingId:post,memberName:member,bookingId:booking?booking.id:null,roomNumber:roomNum,
+  items:JSON.parse(JSON.stringify(CART)),discount:+$('rdisc').value||0,discountType:$('rdisct').value,
+  serviceCharge:$('rsc').checked,cashier:cash,at:new Date().toISOString(),
+  status:booking?'Saved to room':'Open'};
+ var pays=collect?collectPayments('rp','bill','new'):[];
+ bill=await call('saveBill',bill);
+ pays.forEach(function(p){p.refId=bill.id});
+ if(pays.length){await call('savePayments',{list:pays});
+  var paid=pays.reduce(function(s,p){return s+p.amount},0);
+  if(!booking&&paid>=billTotal(bill).total-0.5){bill.status='Paid';await call('saveBill',bill)}}
+ CART=[];await load();
+ alert('Bill posted: '+bill.postingId+(member?' · '+member:'')+' · Total '+money(billTotal(bill).total)+' · Status: '+bill.status);
+ printKOT(bill);
+ }catch(e){alert(e.message)}}
+function billTable(list){if(!list.length)return '<p>No bills.</p>';
+ return '<div class="scroll"><table><tr><th>Date/Time</th><th>Posting ID</th><th>Member</th><th>Items</th><th>Total</th><th>Paid / Balance</th><th>Status</th><th></th></tr>'
+ +list.map(function(x){var t=billTotal(x),paid=paidFor('bill',x.id);
+  return '<tr><td>'+String(x.at).slice(0,16).replace('T',' ')+'</td><td>'+esc(x.postingId)+'</td><td>'+esc(x.memberName||'')+'</td><td>'+x.items.map(function(i){return esc(i.name)+' x'+i.qty}).join(', ')+'</td><td>'+money(t.total)+'</td><td>'+money(paid)+' / '+money(t.total-paid)+'</td><td><span class="badge">'+esc(x.status)+'</span></td><td><button class="light" onclick="billDetail(\''+x.id+'\')">Open bill</button></td></tr>'}).join('')+'</table></div>'}
+function billDetail(id){var x=D.bills.filter(function(b){return b.id==id})[0];var t=billTotal(x),paid=paidFor('bill',id);
+ var pays=paymentsFor('bill',id);
+ modal('<h2>Bill — '+esc(x.postingId)+' '+esc(x.memberName||'')+'</h2><p>'+String(x.at).slice(0,16).replace('T',' ')+' · Cashier '+esc(x.cashier||'')+' · <span class="badge">'+esc(x.status)+'</span>'+(x.editedBy?'<br><small>Edited by '+esc(x.editedBy)+'</small>':'')+'</p>'
+ +'<div class="scroll"><table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Narration</th></tr>'
+ +x.items.map(function(i){return '<tr><td>'+esc(i.name)+'</td><td>'+i.qty+'</td><td>'+money(i.price)+'</td><td>'+money(i.qty*i.price)+'</td><td>'+esc(i.narration||'')+'</td></tr>'}).join('')+'</table></div>'
+ +'<p>Subtotal '+money(t.sub)+' · Discount '+money(t.disc)+' · Service charge '+money(t.sc)+' · GST '+money(t.gst)+'<br><b>Total '+money(t.total)+' · Paid '+money(paid)+' · Balance '+money(t.total-paid)+'</b></p>'
+ +(pays.length?pays.map(function(p){return '<p>'+esc(p.method)+' '+money(p.amount)+' '+esc(p.reference||'')+' · '+esc(p.cashier||'')+'</p>'}).join(''):'')
+ +'<h3>Add items to this bill</h3><label>Search menu item</label><input id="addsearch" oninput="addItemGrid(\''+id+'\')"><div id="addgrid" class="grid"></div>'
+ +'<h3>Edit / discount</h3><div class="row"><div><label>Discount</label><input id="bdisc" type="number" value="'+(x.discount||0)+'"></div>'
+ +'<div><label>Type</label><select id="bdisct"><option value="amount" '+(x.discountType=='amount'?'selected':'')+'>₹ Amount</option><option value="percent" '+(x.discountType=='percent'?'selected':'')+'>% Percent</option></select></div></div>'
+ +'<button class="light" onclick="saveBillDiscount(\''+id+'\')">Save discount</button> '
+ +'<button class="light" onclick="removeLastItem(\''+id+'\')">Remove last item (edit)</button>'
+ +'<h3>Collect payment (split payment)</h3>'+payRowsHtml('cb')
+ +'<p><button class="gold" onclick="collectBill(\''+id+'\')">Collect payment</button> '
+ +'<button class="light" onclick="printRestBill(\''+id+'\')">Print bill</button> '
+ +'<button class="light" onclick="printKOTById(\''+id+'\')">KOT reprint</button> '
+ +(can('cancelBill')||can('editBill')?'<button class="red" onclick="cancelBill(\''+id+'\')">Cancel bill</button>':'')+'</p>');
+ addPayRow('cb','Cash',Math.max(0,Math.round(t.total-paid))||'');addItemGrid(id)}
+function addItemGrid(id){var q=($('addsearch').value||'').toLowerCase();
+ var items=D.menu.filter(function(m){return m.name.toLowerCase().indexOf(q)>=0}).slice(0,24);
+ $('addgrid').innerHTML=items.map(function(m){return '<button class="menuItem" onclick="addToBill(\''+id+'\',\''+m.id+'\')"><b>'+esc(m.name)+'</b><br>'+money(m.price)+'</button>'}).join('')}
+async function addToBill(id,menuId){var x=D.bills.filter(function(b){return b.id==id})[0];
+ if(x.status=='Paid'&&!can('editBill'))return alert('Only Owner or edit-access login can add items to a paid bill.');
+ if(x.status=='Cancelled')return alert('A cancelled bill cannot be edited.');
+ var m=D.menu.filter(function(v){return v.id==menuId})[0];
+ var ex=x.items.filter(function(i){return i.name==m.name})[0];
+ if(ex)ex.qty++;else x.items.push({name:m.name,price:+m.price,qty:1,narration:'',category:m.category});
+ if(x.status=='Paid')x.status='Open';x.editedBy=D.me.name||D.me.loginId;
+ await call('saveBill',x);await load();billDetail(id);printKOT(x)}
+async function saveBillDiscount(id){if(!can('editBill'))return alert('Discount is allowed only for Owner or edit-access tick login.');
+ var x=D.bills.filter(function(b){return b.id==id})[0];
+ x.discount=+$('bdisc').value||0;x.discountType=$('bdisct').value;x.editedBy=D.me.name||D.me.loginId;
+ await call('saveBill',x);await load();billDetail(id)}
+async function removeLastItem(id){if(!can('editBill'))return alert('Edit is allowed only for Owner or edit-access tick login.');
+ var x=D.bills.filter(function(b){return b.id==id})[0];x.items.pop();x.editedBy=D.me.name||D.me.loginId;
+ await call('saveBill',x);await load();billDetail(id)}
+async function collectBill(id){try{var pays=collectPayments('cb','bill',id);
+ if(!pays.length)return alert('Enter payment amount.');
+ await call('savePayments',{list:pays});
+ var x=D.bills.filter(function(b){return b.id==id})[0];
+ var paid=paidFor('bill',id)+pays.reduce(function(s,p){return s+p.amount},0);
+ if(!x.bookingId&&paid>=billTotal(x).total-0.5){x.status='Paid';await call('saveBill',x)}
+ await load();billDetail(id)}catch(e){alert(e.message)}}
+async function cancelBill(id){var x=D.bills.filter(function(b){return b.id==id})[0];
+ var reason=prompt('Cancel reason');if(reason==null)return;
+ x.status='Cancelled';x.cancelReason=reason;x.cancelledBy=D.me.name||D.me.loginId;x.cancelledAt=new Date().toISOString();
+ await call('saveBill',x);closeModal();await load()}
+// ---------- reports ----------
+var REPORTS=['Daily Flash','Daily Flash — Monthly Sheet','Daily Sales','Monthly Sales','Yearly Sales','Portal-wise Sales','Payment Collection','Payments by Booking','Cancellation','Restaurant Item-wise','Occupancy / ADR','Arrivals & Departures','In-House','No-Show','Night Audit','Quotation','Extra Person / Other Charges'];
+function reportsView(){return '<div class="card"><h2>Reports</h2>'+REPORTS.map(function(r){return '<p><button class="light" style="width:100%;text-align:left" onclick="openReport(\''+r.replace(/'/g,"\\'")+'\')">'+r+'</button></p>'}).join('')+'</div>'}
+function dayStats(d){var occ=D.bookings.filter(function(b){return (b.status=='In-House'||b.status=='Checked-Out'||b.status=='Reserved')&&b.checkIn<=d&&b.checkOut>d});
+ var roomRev=0,g5=0,g18=0;occ.forEach(function(b){(b.nightly||[]).forEach(function(n){if(n.date==d){roomRev+=+n.rate||0;var g=(+n.rate||0)*gstPct(n.rate)/100;if(gstPct(n.rate)==(+settings().gstLow||5))g5+=g;else g18+=g}})});
+ var bills=D.bills.filter(function(x){return x.status!='Cancelled'&&String(x.at).slice(0,10)==d});
+ var rest=bills.reduce(function(s,x){return s+billTotal(x).total},0);
+ var sc=bills.reduce(function(s,x){return s+billTotal(x).sc},0);
+ var pays=D.payments.filter(function(p){return String(p.at).slice(0,10)==d});
+ var coll={};METHODS.forEach(function(m){coll[m]=0});pays.forEach(function(p){coll[p.method]=(coll[p.method]||0)+(+p.amount||0)});
+ return {date:d,totalRooms:D.rooms.length,occupied:occ.length,vacant:Math.max(0,D.rooms.length-occ.length),
+  occPct:D.rooms.length?Math.round(occ.length/D.rooms.length*100):0,
+  arrivals:D.bookings.filter(function(b){return b.checkIn==d&&b.status!='Cancelled'}).length,
+  departures:D.bookings.filter(function(b){return b.checkOut==d&&b.status!='Cancelled'}).length,
+  inhouse:occ.length,roomRev:roomRev,restRev:rest,service:sc,gst5:g5,gst18:g18,coll:coll,
+  advances:pays.reduce(function(s,p){return s+(+p.amount||0)},0),
+  cancels:D.bookings.filter(function(b){return b.status=='Cancelled'&&String(b.cancelledAt||'').slice(0,10)==d}).length
+   +D.bills.filter(function(x){return x.status=='Cancelled'&&String(x.cancelledAt||'').slice(0,10)==d}).length,
+  noshow:D.bookings.filter(function(b){return b.status=='No-Show'&&b.checkIn==d}).length,
+  ep:occ.filter(function(b){return b.package=='EP'}).length,cp:occ.filter(function(b){return b.package=='CP'}).length,
+  map:occ.filter(function(b){return b.package=='MAP'}).length,ap:occ.filter(function(b){return b.package=='AP'}).length,
+  lake:occ.filter(function(b){return b.roomType=='Lake View'}).length,pool:occ.filter(function(b){return b.roomType=='Pool View'}).length}}
+function flashRow(s){return [s.date,s.totalRooms,s.occupied,s.vacant,s.occPct+'%',s.arrivals,s.departures,s.inhouse,s.ep,s.cp,s.map,s.ap,s.lake,s.pool,
+ Math.round(s.roomRev),Math.round(s.restRev),Math.round(s.service),Math.round(s.gst5),Math.round(s.gst18)]
+ .concat(METHODS.map(function(m){return Math.round(s.coll[m]||0)})).concat([Math.round(s.advances),s.cancels,s.noshow])}
+function flashHead(){return ['Date','Total Rooms','Occupied','Vacant','Occupancy %','Arrivals','Departures','In-House','EP','CP','MAP','AP','Lake View','Pool View','Room Revenue','Restaurant Revenue','Service Charge','GST 5%','GST 18%'].concat(METHODS).concat(['Total Collection','Cancellations','No-Shows'])}
+function tableHtml(head,rows){return '<div class="scroll"><table><tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>'}).join('')+'</tr>'
+ +rows.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>'}).join('')+'</tr>'}).join('')+'</table></div>'}
+var CURREPORT=null;
+function openReport(name){var body='',head=[],rows=[];
+ if(name=='Daily Flash'||name=='Daily Flash — Monthly Sheet'){
+  var month=name.indexOf('Monthly')>=0;
+  body='<div class="row"><div><label>'+(month?'Month':'Date')+'</label><input id="rdate" type="'+(month?'month':'date')+'" value="'+(month?today().slice(0,7):today())+'"></div>'
+  +'<div><br><button onclick="openReport(\''+name+'\')">Show</button></div></div><div id="rbody"></div>';
+  modal('<h2>'+name+'</h2>'+body+'<p id="rbtns"></p>');
+  var draw=function(){var v=$('rdate').value;head=flashHead();
+   if(month){var y=+v.slice(0,4),m=+v.slice(5,7),last=new Date(y,m,0).getDate();rows=[];
+    for(var d=1;d<=last;d++){var ds=y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');rows.push(flashRow(dayStats(ds)))}
+    var tot=['Month Total'];for(var c=1;c<head.length;c++){var sum=0;rows.forEach(function(r){sum+=parseFloat(r[c])||0});tot.push(c==4?Math.round(sum/last)+'%':Math.round(sum))}
+    rows.push(tot)}
+   else rows=[flashRow(dayStats(v))];
+   CURREPORT={name:name,head:head,rows:rows};
+   $('rbody').innerHTML=tableHtml(head,rows);
+   $('rbtns').innerHTML='<button class="gold" onclick="downloadExcel()">Save as Excel</button> <button class="light" onclick="printReport()">Print</button> <button class="light" onclick="printReport()">Save as PDF</button>'};
+  $('rdate').onchange=draw;draw();return}
+ if(name=='Payment Collection'){head=['Method','Amount'];rows=METHODS.map(function(m){return [m,Math.round(D.payments.filter(function(p){return p.method==m}).reduce(function(s,p){return s+(+p.amount||0)},0))]})}
+ else if(name=='Portal-wise Sales'){head=['Portal / Source','Bookings','Room Revenue'];
+  rows=SOURCES.map(function(s){var bs=D.bookings.filter(function(b){return b.source==s&&b.status!='Cancelled'});
+   return [s,bs.length,Math.round(bs.reduce(function(t,b){return t+bookingTotals(b).room},0))]})}
+ else if(name=='Payments by Booking'){head=['Date','Guest / Bill','Method','Amount','Reference','Cashier'];
+  rows=D.payments.map(function(p){var b=D.bookings.filter(function(x){return x.id==p.refId})[0];
+   var bill=D.bills.filter(function(x){return x.id==p.refId})[0];
+   return [String(p.at).slice(0,10),b?b.guest:(bill?bill.postingId+' '+bill.memberName:''),p.method,Math.round(p.amount),p.reference||'',p.cashier||'']})}
+ else if(name=='Cancellation'){head=['Type','Name','Amount','Reason','Cancelled By','When'];
+  rows=D.bookings.filter(function(b){return b.status=='Cancelled'||b.status=='No-Show'}).map(function(b){return [b.status,b.guest,Math.round(bookingTotals(b).total),b.cancelReason||'',b.cancelledBy||'',String(b.cancelledAt||'').slice(0,10)]})
+   .concat(D.bills.filter(function(x){return x.status=='Cancelled'}).map(function(x){return ['Restaurant Bill',x.postingId+' '+x.memberName,Math.round(billTotal(x).total),x.cancelReason||'',x.cancelledBy||'',String(x.cancelledAt||'').slice(0,10)]}))}
+ else if(name=='Restaurant Item-wise'){head=['Item','Qty','Amount'];var map={};
+  D.bills.filter(function(x){return x.status!='Cancelled'}).forEach(function(x){x.items.forEach(function(i){map[i.name]=map[i.name]||{q:0,a:0};map[i.name].q+=i.qty;map[i.name].a+=i.qty*i.price})});
+  rows=Object.keys(map).sort().map(function(k){return [k,map[k].q,Math.round(map[k].a)]})}
+ else if(name=='Occupancy / ADR'){var s=dayStats(today());head=['Date','Occupied','Occupancy %','Room Revenue','ADR'];
+  rows=[[today(),s.occupied,s.occPct+'%',Math.round(s.roomRev),s.occupied?Math.round(s.roomRev/s.occupied):0]]}
+ else if(name=='Arrivals & Departures'){head=['Type','Guest','Room','Dates'];
+  rows=D.bookings.filter(function(b){return b.checkIn==today()}).map(function(b){return ['Arrival',b.guest,roomOf(b),b.checkIn+' → '+b.checkOut]})
+   .concat(D.bookings.filter(function(b){return b.checkOut==today()}).map(function(b){return ['Departure',b.guest,roomOf(b),b.checkIn+' → '+b.checkOut]}))}
+ else if(name=='In-House'){head=['Room','Guest','Type','Package','Check-out','Balance'];
+  rows=D.bookings.filter(function(b){return b.status=='In-House'}).map(function(b){return [roomOf(b),b.guest,b.roomType,b.package,b.checkOut,Math.round(bookingTotals(b).balance)]})}
+ else if(name=='No-Show'){head=['Guest','Check-in','Source'];rows=D.bookings.filter(function(b){return b.status=='No-Show'}).map(function(b){return [b.guest,b.checkIn,b.source]})}
+ else if(name=='Night Audit'){head=['Business Date','Occupied','Collection','Run By'];
+  rows=D.audits.map(function(a){return [a.date,a.occupied,Math.round(a.collection||0),a.by||'']})}
+ else if(name=='Quotation'){head=['Date','Guest / Company','Type','Persons','Total'];
+  rows=D.quotations.map(function(q){return [q.date,q.name,q.type,q.persons,Math.round(q.total||0)]})}
+ else if(name=='Extra Person / Other Charges'){head=['Guest','Extra Person','Other Charges'];
+  rows=D.bookings.map(function(b){return [b.guest,Math.round(b.extraCharge||0),Math.round(bookingTotals(b).other)]})}
+ else{head=['Period','Room Revenue','Restaurant Revenue','Collection'];
+  var key=name=='Daily Sales'?today():(name=='Monthly Sales'?today().slice(0,7):today().slice(0,4));
+  var bs=D.bookings.filter(function(b){return b.status!='Cancelled'&&b.checkIn.indexOf(key)==0});
+  rows=[[key,Math.round(bs.reduce(function(s,b){return s+bookingTotals(b).room},0)),
+   Math.round(D.bills.filter(function(x){return x.status!='Cancelled'&&String(x.at).indexOf(key)==0}).reduce(function(s,x){return s+billTotal(x).total},0)),
+   Math.round(D.payments.filter(function(p){return String(p.at).indexOf(key)==0}).reduce(function(s,p){return s+(+p.amount||0)},0))]]}
+ CURREPORT={name:name,head:head,rows:rows};
+ modal('<h2>'+name+'</h2>'+tableHtml(head,rows)
+ +'<p><button class="gold" onclick="downloadExcel()">Save as Excel</button> <button class="light" onclick="printReport()">Print</button> <button class="light" onclick="printReport()">Save as PDF</button></p>')}
+function downloadExcel(){if(!CURREPORT)return;
+ var csv=[CURREPORT.head].concat(CURREPORT.rows).map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n');
+ var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
+ a.download=CURREPORT.name.replace(/[^a-z0-9]+/gi,'-')+'.csv';a.click();
+ alert('Excel file download ho gaya (CSV format, Excel me khulega).')}
+function printReport(){if(!CURREPORT)return;printHtml(CURREPORT.name,tableHtml(CURREPORT.head,CURREPORT.rows))}
+function nightView(){var s=dayStats(today());
+ var pending=D.bills.filter(function(x){return x.status=='Open'});
+ return '<div class="card"><h2>Night Audit — '+today()+'</h2>'
+ +'<p>Occupied '+s.occupied+' / '+s.totalRooms+' · Arrivals '+s.arrivals+' · Departures '+s.departures+'<br>Room revenue '+money(s.roomRev)+' · Restaurant '+money(s.restRev)+' · Collection '+money(s.advances)+'</p>'
+ +'<h3>Open restaurant bills ('+pending.length+')</h3>'+billTable(pending)
+ +'<button class="gold" onclick="runNight()">Run Night Audit</button>'
+ +'<h3>Past audits</h3>'+(D.audits.map(function(a){return '<p>'+a.date+' · Occupied '+a.occupied+' · Collection '+money(a.collection)+' · '+esc(a.by||'')+'</p>'}).join('')||'<p>None</p>')+'</div>'}
+async function runNight(){if(!confirm('Run night audit for '+today()+'?'))return;
+ var s=dayStats(today());await call('nightAudit',{date:today(),occupied:s.occupied,collection:s.advances});
+ await load();alert('Night audit done for '+today())}
+function quotationView(){return '<div class="card"><h2>Quotation</h2><div class="row">'
+ +'<div><label>Guest / Company name *</label><input id="qname"></div>'
+ +'<div><label>Type</label><select id="qtype">'+opts(['Day Picnic','Party','Group Booking'])+'</select></div>'
+ +'<div><label>Date</label><input id="qdate" type="date" value="'+today()+'"></div>'
+ +'<div><label>Persons</label><input id="qpersons" type="number" value="10"></div>'
+ +'<div><label>Rate per person ₹</label><input id="qrate" type="number"></div>'
+ +'<div><label>GST %</label><input id="qgst" type="number" value="5"></div></div>'
+ +'<label>Items / package details</label><textarea id="qitems"></textarea>'
+ +'<label>Terms</label><textarea id="qterms">Advance required to confirm. Taxes as applicable.</textarea>'
+ +'<button class="gold" onclick="saveQuotation()">Save &amp; print quotation</button></div>'
+ +'<div class="card"><h3>Saved quotations</h3>'+(D.quotations.map(function(q){return '<p>'+q.date+' · '+esc(q.name)+' · '+esc(q.type)+' · '+money(q.total)+'</p>'}).join('')||'<p>None</p>')+'</div>'}
+async function saveQuotation(){var name=$('qname').value.trim();if(!name)return alert('Guest / Company name is mandatory.');
+ var persons=+$('qpersons').value||0,rate=+$('qrate').value||0,gst=+$('qgst').value||0;
+ var total=persons*rate*(1+gst/100);
+ var q=await call('saveQuotation',{name:name,type:$('qtype').value,date:$('qdate').value,persons:persons,rate:rate,gst:gst,items:$('qitems').value,terms:$('qterms').value,total:total});
+ printHtml('Quotation','<p><b>'+esc(q.name)+'</b> · '+esc(q.type)+' · '+q.date+'</p><p>'+esc(q.items)+'</p><p>Persons '+persons+' x '+money(rate)+' + GST '+gst+'%<br><b>Total '+money(total)+'</b></p><p>'+esc(q.terms)+'</p>');
+ await load()}
+function partnerView(){var links=[['STAAH','https://www.staah.com/login/'],['MakeMyTrip / Goibibo Connect','https://connect.makemytrip.com/'],
+ ['Agoda YCS','https://ycs.agoda.com/'],['Booking.com Extranet','https://admin.booking.com/'],
+ ['Expedia Partner Central','https://www.expediapartnercentral.com/'],['Cleartrip Suite','https://suite.cleartrip.com/'],
+ ['Yatra Partner Page','https://www.yatra.com/'],['EaseMyTrip Partner Page','https://www.easemytrip.com/']];
+ return '<div class="card"><h2>Partner Login</h2><p>Each option opens the official extranet login in a new tab. Passwords are not saved in the PMS.</p>'
+ +links.map(function(l){return '<p><button class="light" style="width:100%;text-align:left" onclick="window.open(\''+l[1]+'\',\'_blank\')">'+l[0]+'</button></p>'}).join('')
+ +'<p><button class="light" style="width:100%;text-align:left" onclick="window.open(\'https://mail.google.com/\',\'_blank\')">Gmail</button></p></div>'}
+// ---------- setup ----------
+function setupView(){var s=settings();var pr=s.packageRates||{};
+ var h='<div class="card"><h2>Setup</h2>';
+ if(D.me.role=='Owner')h+='<div class="night"><h3>Service lock — '+(s.serviceSuspended?'SUSPENDED for staff':'ACTIVE for staff')+'</h3><p>'+(s.serviceSuspended?'Staff login is blocked. Hotel payment decide hone par Active karo.':'Staff can login and work.')+'</p><button class="'+(s.serviceSuspended?'gold':'red')+'" onclick="toggleSuspended()">'+(s.serviceSuspended?'Make service Active':'Suspend service')+'</button></div>';
+ h+='<p><button class="light" onclick="changeMyPassword()">Change my password</button></p>';
+ h+='<h3>Rooms (number, type, rate)</h3>'+D.rooms.map(function(r,i){
+  return '<div class="row"><div><label>Room number</label><input id="rn'+i+'" value="'+esc(r.number)+'"></div>'
+  +'<div><label>Type</label><select id="rt'+i+'">'+opts(['Lake View','Pool View'],r.type)+'</select></div>'
+  +'<div><label>Base rate ₹</label><input id="rr'+i+'" type="number" value="'+(r.rate||0)+'"></div>'
+  +'<div><br><button class="light" onclick="saveRoom('+i+',\''+r.id+'\')">Save room</button></div></div>'}).join('');
+ h+='<h3>Package rates (8)</h3><div class="row">';
+ ['Lake View','Pool View'].forEach(function(t){['EP','CP','MAP','AP'].forEach(function(p){
+  h+='<div><label>'+t+' '+p+' ₹</label><input class="pkgrate" data-k="'+t+'|'+p+'" type="number" value="'+(pr[t+'|'+p]||'')+'"></div>'})});
+ h+='</div><h3>Hotel / GST / Contact</h3><div class="row">'
+ +'<div><label>Hotel GST number (GSTIN)</label><input id="sgstin" value="'+esc(s.gstin||'')+'"></div>'
+ +'<div><label>Contact person</label><input id="scontact" value="'+esc(s.contactName||'Sagar')+'"></div>'
+ +'<div><label>Contact phone</label><input id="sphone" value="'+esc(s.contactPhone||'')+'"></div>'
+ +'<div><label>Contact email</label><input id="semail" value="'+esc(s.contactEmail||'')+'"></div></div>'
+ +'<div class="row"><div><label>Room GST slab threshold ₹</label><input id="sth" type="number" value="'+(s.gstThreshold||7500)+'"></div>'
+ +'<div><label>GST % up to threshold</label><input id="slow" type="number" value="'+(s.gstLow||5)+'"></div>'
+ +'<div><label>GST % above threshold</label><input id="shigh" type="number" value="'+(s.gstHigh||18)+'"></div>'
+ +'<div><label>Restaurant GST %</label><input id="srest" type="number" value="'+(s.restGst||5)+'"></div>'
+ +'<div><label>Service charge %</label><input id="ssc" type="number" value="'+(s.serviceCharge||5)+'"></div></div>'
+ +'<button class="gold" onclick="saveSettings()">Save settings</button>';
+ if(D.me.role=='Owner'){
+  h+='<h3>Login IDs &amp; access</h3>'+(D.users||[]).map(function(u){
+   return '<p><b>'+esc(u.email)+'</b> · '+esc(u.name||'')+' · '+esc(u.role)+' <button class="light" onclick="userForm(\''+u.id+'\')">Edit access</button> '+(u.role!='Owner'?'<button class="red" onclick="deleteUser(\''+u.id+'\')">Delete</button>':'')+'</p>'}).join('')
+  + '<p><small>Staff password yahan nahi banta. Pehle Supabase dashboard → Authentication → Users me usi email ka user banao, phir yahan wahi email daal kar access tick karo.</small></p><button class="gold" onclick="userForm()">+ New staff access</button>'}
+ h+='<h3>Restaurant menu ('+D.menu.length+' items)</h3>'
+ +'<div class="row"><div><label>Item name</label><input id="mname"></div><div><label>Price ₹</label><input id="mprice" type="number"></div>'
+ +'<div><label>Section</label><input id="msec" value="Between the Meals"></div>'
+ +'<div><label>Category</label><select id="mcat">'+opts(['Food','Beverage'])+'</select></div></div>'
+ +'<button class="light" onclick="addMenu()">Add menu item</button>'
+ +'<label>Search menu to edit / delete</label><input id="msearch" oninput="menuSetupGrid()"><div id="mgrid"></div>';
+ if(can('backup'))h+='<h3>Data backup</h3><button class="gold" onclick="backup()">Download backup (Excel/CSV)</button><p><small>Download a backup once a month and keep copies in 2-3 places.</small></p>';
+ h+='</div>';setTimeout(menuSetupGrid,0);return h}
+async function saveRoom(i,id){await call('saveRoom',{id:id,number:$('rn'+i).value.trim(),type:$('rt'+i).value,rate:+$('rr'+i).value||0});await load();alert('Room saved')}
+async function saveSettings(){var s=Object.assign({},settings(),{gstin:$('sgstin').value.trim(),contactName:$('scontact').value.trim(),
+ contactPhone:$('sphone').value.trim(),contactEmail:$('semail').value.trim(),gstThreshold:+$('sth').value||7500,
+ gstLow:+$('slow').value||5,gstHigh:+$('shigh').value||18,restGst:+$('srest').value||5,serviceCharge:+$('ssc').value||5,packageRates:{}});
+ document.querySelectorAll('.pkgrate').forEach(function(i){s.packageRates[i.dataset.k]=+i.value||0});
+ try{await call('saveSettings',s);await load();alert('Settings saved')}catch(e){alert('Settings save nahi hua: '+e.message+' (Settings sirf Owner save kar sakta hai.)')}}
+function userForm(id){var u=id?(D.users||[]).filter(function(x){return x.id==id})[0]:null;
+ modal('<h2>'+(u?'Edit staff access':'New staff access')+'</h2><p><small>Pehle Supabase dashboard → Authentication → Users me isi email ka user banao (password wahi set hoga). Phir yahan email daal kar access tick karo.</small></p><div class="row">'
+ +'<div><label>Name</label><input id="uname" value="'+esc(u?u.name:'')+'"></div>'
+ +'<div><label>Staff email *</label><input id="uemail" type="email" value="'+esc(u?u.email:'')+'" '+(u?'readonly':'')+'></div>'
+ +'<div><label>Role</label><select id="urole">'+opts(['Front Office','Restaurant','Reservations','GM','Custom','Owner'],u?u.role:'Front Office')+'</select></div></div>'
+ +'<h3>Access ticks</h3>'+PERMS.map(function(p){
+  return '<label style="display:block;margin:6px 0"><input type="checkbox" class="uperm" value="'+p[0]+'" style="width:auto" '+((u&&u.perms&&u.perms[p[0]])?'checked':'')+'> '+p[1]+'</label>'}).join('')
+ +'<p><button class="gold" onclick="saveUser()">Save access</button></p>')}
+async function saveUser(){var perms={};document.querySelectorAll('.uperm').forEach(function(c){perms[c.value]=c.checked});
+ var email=$('uemail').value.trim().toLowerCase();if(!email)return alert('Staff email is mandatory.');
+ try{await call('saveUser',{email:email,name:$('uname').value.trim(),role:$('urole').value,perms:perms});
+  closeModal();await load();alert('Access saved. Staff isi email + Supabase dashboard me set kiye password se login karega.')}
+ catch(e){alert(e.message)}}
+async function deleteUser(id){if(!confirm('Remove PMS access for '+id+'? Login poori tarah band karne ke liye Supabase dashboard → Authentication → Users se bhi ye user delete karo.'))return;await call('deleteUser',{id:id});await load()}
+function menuSetupGrid(){var el=$('mgrid');if(!el)return;var q=($('msearch').value||'').toLowerCase();
+ var items=D.menu.filter(function(m){return m.name.toLowerCase().indexOf(q)>=0}).slice(0,40);
+ el.innerHTML=items.map(function(m){return '<div class="row"><div>'+esc(m.name)+'<br><small>'+esc(m.section)+'</small></div>'
+ +'<div><input id="mp-'+m.id+'" type="number" value="'+m.price+'"></div>'
+ +'<div><button class="light" onclick="saveMenuPrice(\''+m.id+'\')">Save price</button> <button class="red" onclick="deleteMenu(\''+m.id+'\')">Delete</button></div></div>'}).join('')}
+async function addMenu(){var n=$('mname').value.trim();if(!n)return alert('Item name is mandatory.');
+ await call('saveMenu',{name:n,price:+$('mprice').value||0,section:$('msec').value.trim()||'Menu',category:$('mcat').value});await load()}
+async function saveMenuPrice(id){var m=D.menu.filter(function(x){return x.id==id})[0];m.price=+$('mp-'+id).value||0;
+ await call('saveMenu',m);await load()}
+async function deleteMenu(id){if(!confirm('Delete this menu item?'))return;await call('deleteMenu',{id:id});await load()}
+function backup(){var data={bookings:D.bookings,payments:D.payments,bills:D.bills,rooms:D.rooms,menu:D.menu,quotations:D.quotations};
+ var a=document.createElement('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(data,null,2));
+ a.download='encore-pms-backup-'+today()+'.json';a.click()}
+// ---------- print ----------
+function printHtml(title,body){var w=window.open('','_blank');
+ if(!w)return alert('Popup is blocked. Allow popups in the browser, then print again.');
+ w.document.write('<html><head><title>'+esc(title)+'</title><style>body{font-family:Arial;padding:24px;color:#17352e}h1{color:#0d4f42;border-bottom:3px solid #c9971c;padding-bottom:8px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:6px;text-align:left}</style></head><body>'
+ +'<h1>Encore A Boutique Resort</h1><p>Mulshi, Pune'+(settings().gstin?' · GSTIN '+esc(settings().gstin):'')+'</p><h2>'+esc(title)+'</h2>'+body
+ +'<p style="text-align:center;margin-top:30px">Thank You! Visit Again.</p><script>window.onload=function(){window.print()}<\/script></body></html>');
+ w.document.close()}
+function printGRC(id){var b=D.bookings.filter(function(x){return x.id==id})[0];
+ printHtml('Guest Registration Card','<table>'
+ +[['Guest name',b.guest],['Contact number',b.phone||''],['Email',''],['Address',''],['Nationality',''],['ID type & number',''],
+ ['Arrival',b.checkIn],['Departure',b.checkOut],['Room number',roomOf(b)],['Room type / package',b.roomType+' / '+b.package],
+ ['Rate',(b.nightly||[]).map(function(n){return n.date+': '+money(n.rate)}).join(', ')],
+ ['Adults / Children',b.adults+' / '+b.children],['Source / Booking ID',(b.source||'')+' '+(b.bookingId||'')],
+ ['Advance paid',money(paidFor('booking',b.id))],['Purpose of visit',''],['Vehicle number','']]
+ .map(function(r){return '<tr><th>'+r[0]+'</th><td>'+esc(r[1])+'</td></tr>'}).join('')
+ +'</table><p>Terms &amp; Conditions: Check-out time as per hotel policy. Guest is responsible for belongings and any damage. Taxes as applicable.</p>'
+ +'<p style="margin-top:50px">Guest Signature ______________________ &nbsp;&nbsp; Front Office Signature ______________________</p>')}
+function printBillById(id){printBill(D.bookings.filter(function(x){return x.id==id})[0])}
+function printBill(b){var t=bookingTotals(b);var bills=bookingBills(b);
+ var body=(b.company?'<p><b>Tax Invoice — '+esc(b.company)+'</b>'+(b.guestGst?' · GSTIN '+esc(b.guestGst):'')+'</p>':'')
+ +'<p>Guest <b>'+esc(b.guest)+'</b> · Room '+esc(roomOf(b))+' · '+b.checkIn+' → '+b.checkOut+' · '+esc(b.roomType)+' / '+esc(b.package)+'</p>'
+ +'<h3>Room charges</h3><table><tr><th>Date</th><th>Rate</th><th>GST</th></tr>'
+ +(b.nightly||[]).map(function(n){return '<tr><td>'+n.date+'</td><td>'+money(n.rate)+'</td><td>'+gstPct(n.rate)+'% '+money(n.rate*gstPct(n.rate)/100)+'</td></tr>'}).join('')+'</table>'
+ +'<h3>Food &amp; Beverage</h3><table><tr><th>Date</th><th>Posting</th><th>Items</th><th>Total</th></tr>'
+ +bills.map(function(x){return '<tr><td>'+String(x.at).slice(0,10)+'</td><td>'+esc(x.postingId)+'</td><td>'+x.items.map(function(i){return esc(i.name)+' x'+i.qty}).join(', ')+'</td><td>'+money(billTotal(x).total)+'</td></tr>'}).join('')+'</table>'
+ +'<p>Room '+money(t.room)+' · GST 5% '+money(t.g5)+' · GST 18% '+money(t.g18)+' · Service charge '+money(t.sc)
+ +'<br>Food '+money(t.food)+' · Extra person '+money(t.extra)+' · Other charges '+money(t.other)
+ +'<br><b>Total '+money(t.total)+' · Paid '+money(t.paid)+' · Balance '+money(t.balance)+'</b></p>'
+ +'<h3>Payments</h3>'+paymentsFor('booking',b.id).map(function(p){return '<p>'+String(p.at).slice(0,10)+' · '+esc(p.method)+' · '+money(p.amount)+' · '+esc(p.reference||'')+'</p>'}).join('');
+ printHtml('Guest Bill',body)}
+function printRestBill(id){var x=D.bills.filter(function(b){return b.id==id})[0];var t=billTotal(x);
+ printHtml('Restaurant Bill','<p>Posting ID <b>'+esc(x.postingId)+'</b> · Member '+esc(x.memberName||'')+' · '+String(x.at).slice(0,16).replace('T',' ')+' · Cashier '+esc(x.cashier||'')+'</p>'
+ +'<table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>'
+ +x.items.map(function(i){return '<tr><td>'+esc(i.name)+'</td><td>'+i.qty+'</td><td>'+money(i.price)+'</td><td>'+money(i.qty*i.price)+'</td></tr>'}).join('')+'</table>'
+ +'<p>Subtotal '+money(t.sub)+' · Discount '+money(t.disc)+' · Service charge '+money(t.sc)+' · GST '+money(t.gst)
+ +'<br><b>Total '+money(t.total)+'</b></p>'
+ +paymentsFor('bill',id).map(function(p){return '<p>'+esc(p.method)+' '+money(p.amount)+' '+esc(p.reference||'')+'</p>'}).join(''))}
+function printKOT(x){printHtml('KOT — Kitchen Order','<p style="font-size:20px"><b>'+esc(x.postingId)+' '+esc(x.memberName||'')+'</b> · '+new Date().toLocaleTimeString()+'</p>'
+ +x.items.map(function(i){return '<p style="font-size:22px"><b>'+esc(i.name)+' x '+i.qty+'</b>'+(i.narration?'<br><b>'+esc(i.narration)+'</b>':'')+'</p>'}).join(''))}
+function printKOTById(id){printKOT(D.bills.filter(function(b){return b.id==id})[0])}
+function printReceiptById(bid,pid){var b=D.bookings.filter(function(x){return x.id==bid})[0];
+ var p=D.payments.filter(function(x){return x.id==pid})[0];printReceipt(b,p)}
+function printReceipt(b,p){if(!p)return;var t=bookingTotals(b);
+ printHtml('Advance / Payment Receipt','<p>Guest <b>'+esc(b.guest)+'</b> · Booking '+b.checkIn+' → '+b.checkOut
+ +(b.bookingId?' · Booking ID '+esc(b.bookingId):'')+'</p><p>Amount received <b>'+money(p.amount)+'</b> by '+esc(p.method)
+ +(p.reference?' · Reference '+esc(p.reference):'')+'<br>Date '+String(p.at).slice(0,16).replace('T',' ')+' · Cashier '+esc(p.cashier||'')
+ +'<br>Total received '+money(t.paid)+' · Balance '+money(t.balance)+'</p>')}
+boot();
+</script></body></html>
